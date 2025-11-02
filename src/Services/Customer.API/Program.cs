@@ -1,0 +1,78 @@
+using Customer.API.Controllers;
+using Customer.API.Extensions;
+using Customer.API.Persistence;
+using HealthChecks.UI.Client;
+using Infrastructure.Middlewares;
+using Infrastructure.ScheduledJobs;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Serilog;
+
+var builder = WebApplication.CreateBuilder(args);
+
+Log.Information($"Starting {builder.Environment.ApplicationName} up");
+
+try
+{
+    builder.Host.AddAppConfigurations();
+    builder.Services.AddConfigurationSettings(builder.Configuration);
+    // Add services to the container.
+    builder.Services.AddControllers();
+    // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
+    builder.Services.AddEndpointsApiExplorer();
+    builder.Services.AddSwaggerGen();
+
+    builder.Services.ConfigureCustomerContext();
+    builder.Services.AddInfrastructureServices();
+
+    builder.Services.AddHangfireService();
+    //builder.Services.ConfigureHealthChecks();
+
+    var app = builder.Build();
+
+    app.MapGet("/", () => $"Welcome to {builder.Environment.ApplicationName}!");
+
+    app.MapCustomersAPI();
+
+    // Configure the HTTP request pipeline.
+    if (app.Environment.IsDevelopment())
+    {
+        app.UseSwagger();
+        app.UseSwaggerUI(c =>
+        {
+            c.SwaggerEndpoint("/swagger/v1/swagger.json", $"{builder.Environment.ApplicationName} v1");
+        });
+    }
+
+    app.UseMiddleware<ErrorWrappingMiddleware>();
+
+    //app.UseHttpsRedirection();
+
+    app.UseAuthorization();
+
+    app.UseHangfireDashboard(builder.Configuration);
+
+    //app.UseEndpoints(endpoints =>
+    //{
+    //    endpoints.MapHealthChecks("/hc", new HealthCheckOptions()
+    //    {
+    //        Predicate = _ => true,
+    //        ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse
+    //    });
+    //    endpoints.MapDefaultControllerRoute();
+    //});
+
+    app.SeedCustomerData()
+        .Run();
+}
+catch (Exception ex)
+{
+    string type = ex.GetType().Name;
+    if (type.Equals("StopTheHostException", StringComparison.Ordinal)) throw;
+
+    Log.Fatal(ex, $"Unhandled exception: {ex.Message}");
+}
+finally
+{
+    Log.Information("Shut down Customer API complete");
+    Log.CloseAndFlush();
+}
